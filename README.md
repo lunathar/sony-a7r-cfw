@@ -1,6 +1,24 @@
-# Sony ILCE-7R (A7R 一代) 四合一原生自制固件 (CFW v3.36)
+# Sony A7R Intervalometer
 
-> **自定义间隔拍摄源码预览。** 本分支增加自定义间隔、两种计时方式和首张倒计时。见 [改动与验证范围](docs/custom-interval.md) 和 [刷机准备与回滚](docs/custom-interval-recovery.md)。下方保留上游 v3.36 的版本说明。
+适用于第一代 Sony A7R（ILCE-7R）。基于 Ueky2000 的四合一固件 v3.36，扩展了机内间隔拍摄设置和定时长曝光档位，保留原厂取景、MENU 和实体快门操作。 [原版 v3.36](https://github.com/Ueky2000/sony-a7r-cfw/releases/tag/v3.36)
+
+## 在原版基础上增加了什么
+
+- **首张倒计时**：原版可设 0～60 秒。现在可以按时、分、秒设置，最长 **23 小时 59 分 59 秒**。
+- **拍摄间隔**：原版可设 1～60 秒。现在可以按分、秒设置，最长 **59 分 59 秒**，并可选择「开拍到开拍」或「收门后等待」。
+- **M 档定时长曝光**：原版有 45、60、80、100、120 秒五档。结合个人拍摄习惯，扩展到 **40～480 秒的 19 档**，方便按整档增减曝光，也能用中间档微调。保留手动 B 门，并修正了定时长曝的曝光时间记录。
+
+原版的自动 ISO 最低快门速度、回放时用拨轮缩放、1× 时用左右键切图都原样保留。我平时用不到这三项，所以没有做测试验证。
+
+## 下载与安装
+
+发布页提供 **3.38 安装包**、**3.39 原厂回滚包**和 SHA-256 校验清单。安装前请确认机身当前版本低于 3.38，并先备份机身数据。回滚包用于恢复 Sony 原厂 3.20 的固件内容。 [下载与发布说明](https://github.com/lunathar/sony-a7r-cfw/releases/tag/custom-interval)
+
+下方的功能说明、测试结果和构建步骤对应原版 v3.36。
+
+---
+
+# Sony ILCE-7R (A7R 一代) 四合一原生自制固件 (CFW v3.36)
 
 [![Target Camera](https://img.shields.io/badge/Camera-Sony%20ILCE--7R%20(A7R%20Mk1)-blue)](#)
 [![Base Firmware](https://img.shields.io/badge/Base%20FW-Official%20v3.20-informational)](#)
