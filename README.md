@@ -1,5 +1,7 @@
 # Sony ILCE-7R (A7R 一代) 四合一原生自制固件 (CFW v3.36)
 
+> **自定义间隔拍摄源码预览。** 本分支增加自定义间隔、两种计时方式和首张倒计时。见 [改动与验证范围](docs/custom-interval.md) 和 [刷机准备与回滚](docs/custom-interval-recovery.md)。下方保留上游 v3.36 的版本说明。
+
 [![Target Camera](https://img.shields.io/badge/Camera-Sony%20ILCE--7R%20(A7R%20Mk1)-blue)](#)
 [![Base Firmware](https://img.shields.io/badge/Base%20FW-Official%20v3.20-informational)](#)
 [![CFW Version](https://img.shields.io/badge/CFW-v3.36%20(Real--Hardware%20Verified)-brightgreen)](#)
