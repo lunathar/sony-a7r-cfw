@@ -2,12 +2,11 @@
 
 Verifies 100% PIC independence (+0x40000000 load bias), zero TimerManager/ParamList leaks, and:
   1. Toggle OFF (0): 100% stock `30" <-> BULB` dial & shutter behavior
-  2. Toggle ON  (1): Full native dial walk `30" -> 45" -> 60" -> 80" -> 100" -> 120" -> BULB`
-                     and back `BULB -> 120" -> 100" -> 80" -> 60" -> 45" -> 30"` with live UI notify
+  2. Toggle ON  (1): Full native dial walk from 30" to BULB and back with live UI notify
                      (including byte-truncated signed char `0xFF` delta!)
   3. Timed Extended Shutter (`80"`): single shutter click & release runs exact 80s timed Bulb,
                      live seconds countdown OSD, blinking icon, APO keep-alive, auto-close
-  4. Manual `BULB` step (past `120"`): press & release passes straight through (normal hold BULB!)
+  4. Manual BULB after the last timed step: press & release pass straight through
   5. Early Cancel by second shutter click during `120"` exposure (+ trailing S2 release swallowed)
   6. Combo Mode: Interval Shooting + `45"` Extended Shutter (3 consecutive 45s timed Bulb shots)
   7. Menu Toggle OFF (`PID 0xEC`) resets `ext_ss_idx -> 0`, notifies UI, restores SPINAL_REFLEX
@@ -564,6 +563,16 @@ class ExtShutterHarness:
             self.mu.emu_start(cb_addr | 1, RET_SENTINEL)
 
 
+TIMED_STEPS = (40, 45, 50, 60, 75, 80, 90, 100, 120, 150,
+               160, 180, 200, 240, 300, 320, 360, 400, 480)
+
+
+def select_from_30(h: ExtShutterHarness, seconds: int) -> None:
+    assert h.query_displayed_shutter() == (30, 1)
+    for value in TIMED_STEPS[:TIMED_STEPS.index(seconds) + 1]:
+        assert h.dial_shutter(-1) == (value, 1)
+
+
 def run_all_tests() -> None:
     zig = PL.find_zig(ROOT)
     code_bytes, syms = PL.compile_engine(ROOT / "src/interval_engine.c", zig, LINK_CODE_VA, LINK_STATE_VA)
@@ -578,31 +587,25 @@ def run_all_tests() -> None:
     assert h.dial_shutter(+1) == (30, 1), "With toggle OFF, BULB faster must jump straight to 30\""
     print("  [PASS] 1. Toggle OFF -> 100% stock 30\" <-> BULB")
 
-    # 2. Toggle ON: Full native dial walk 30" -> 45" -> 60" -> 80" -> 100" -> 120" -> BULB and back!
+    # 2. Toggle ON: Full native dial walk through all timed steps in both directions.
     h.reset_world()
     h.backup[BK_EXT_SHUTTER] = 1
-    seq_down = [h.dial_shutter(-1) for _ in range(7)]
-    assert seq_down == [
-        (45, 1), (60, 1), (80, 1), (100, 1), (120, 1), (SS_BULB_NUM, 1), (SS_BULB_NUM, 1)
-    ], f"Unexpected slower dial sequence: {seq_down}"
+    seq_down = [h.dial_shutter(-1) for _ in range(len(TIMED_STEPS) + 2)]
+    assert seq_down == [(s, 1) for s in (*TIMED_STEPS, SS_BULB_NUM, SS_BULB_NUM)], seq_down
     assert h.get_hw_shutter() == (SS_BULB_NUM, 1)
-    assert h.shift_passthroughs == [-1], "Only 30\"->45\" should hit BIONZ; 45\"..BULB stay in hardware BULB!"
+    assert h.shift_passthroughs == [-1], "Only the first detent from 30s should reach BIONZ"
 
-    seq_up = [h.dial_shutter(+1) for _ in range(7)]
-    assert seq_up == [
-        (120, 1), (100, 1), (80, 1), (60, 1), (45, 1), (30, 1), (25, 1)
-    ], f"Unexpected faster dial sequence: {seq_up}"
+    seq_up = [h.dial_shutter(+1) for _ in range(len(TIMED_STEPS) + 2)]
+    assert seq_up == [(s, 1) for s in (*reversed(TIMED_STEPS), 30, 25)], seq_up
     assert h.get_hw_shutter() == (25, 1)
-    assert len(h.notify_calls) == 10, f"Expected 10 UI redraw notifies across virtual steps, got {len(h.notify_calls)}"
-    print("  [PASS] 2. Native dial walk 30\" -> 45\" -> 60\" -> 80\" -> 100\" -> 120\" -> BULB -> ... -> 30\" -> 25\"")
+    assert len(h.notify_calls) == 2 * len(TIMED_STEPS), h.notify_calls
+    print("  [PASS] 2. Native dial walk from 30s to BULB and back to 25s")
 
     # 3. Single-click timed exposure on 80"
     h.reset_world()
     h.register_widgets()
     h.backup[BK_EXT_SHUTTER] = 1
-    assert h.dial_shutter(-1) == (45, 1)
-    assert h.dial_shutter(-1) == (60, 1)
-    assert h.dial_shutter(-1) == (80, 1)
+    select_from_30(h, 80)
 
     assert h.press_shutter() is True, "80\" should open Bulb synchronously (0ms latency)"
     assert h.sample_remain(888) == 80, f"Expected initial OSD 80s, got {h.sample_remain(888)}"
@@ -620,24 +623,22 @@ def run_all_tests() -> None:
     assert not h.live_recs and not h.live_stack_pls
     print(f"  [PASS] 3. Single-click 80\" timed exposure: exact CAP_STOP @ {cap_stops[0]}ms, APO={apo_cnt}x, 0 leaks")
 
-    # 4. Manual BULB step (past 120"): 100% normal press-and-hold BULB!
+    # 4. Manual BULB past the last timed step.
     h.reset_world()
     h.backup[BK_EXT_SHUTTER] = 1
-    for _ in range(6):
+    for _ in range(len(TIMED_STEPS) + 1):
         disp = h.dial_shutter(-1)
-    assert disp == (SS_BULB_NUM, 1), "Step 6 must be Manual BULB"
+    assert disp == (SS_BULB_NUM, 1), "The final detent must be manual BULB"
     assert h.press_shutter() is True, "Manual BULB press must pass through"
     assert h.read_state_struct()["running"] == 0, "Manual BULB must NOT start timer"
     assert h.release_shutter() is True, "Manual BULB release must pass through to close shutter!"
-    print("  [PASS] 4. Manual BULB (past 120\") -> normal hold-to-expose / release-to-close")
+    print("  [PASS] 4. Manual BULB -> normal hold-to-expose / release-to-close")
 
     # 5. Early Cancel on 120" exposure
     h.reset_world()
     h.register_widgets()
     h.backup[BK_EXT_SHUTTER] = 1
-    for _ in range(5):
-        disp = h.dial_shutter(-1)
-    assert disp == (120, 1)
+    select_from_30(h, 120)
     assert h.press_shutter() is True
     h.now_ms += 100
     assert h.release_shutter() is False
@@ -664,7 +665,7 @@ def run_all_tests() -> None:
     h.backup[BK_ENABLE] = 1
     h.backup[BK_INTERVAL] = 3  # 5s
     h.backup[BK_AF_MODE] = 0   # Lock AF+AE
-    assert h.dial_shutter(-1) == (45, 1)
+    select_from_30(h, 45)
     assert h.press_shutter() is True
     h.now_ms += 100
     assert h.release_shutter() is False
@@ -686,7 +687,7 @@ def run_all_tests() -> None:
     # 7. Menu Toggle OFF (PID 0xEC) resets ext_ss_idx -> 0, notifies UI, restores SPINAL_REFLEX
     h.reset_world()
     h.backup[BK_EXT_SHUTTER] = 1
-    assert h.dial_shutter(-1) == (45, 1)
+    select_from_30(h, 45)
     h._call("pdm_setValue_hook", SCRATCH_ADDR, PID_EXT_SHUTTER, 0)
     assert h.read_state_struct()["ext_ss_idx"] == 0
     assert h.query_displayed_shutter() == (SS_BULB_NUM, 1), "Turning toggle OFF must immediately revert display to BULB"
@@ -713,7 +714,7 @@ def run_all_tests() -> None:
 
     # Byte-truncated unsigned 0xFF (-1 as int8) must ALSO work in ext_ss_on_shift!
     h.set_hw_shutter(30, 1)
-    assert h.dial_shutter(0xFF) == (45, 1), "Byte-truncated 0xFF (-1) must step 30\" -> 45\"!"
+    assert h.dial_shutter(0xFF) == (TIMED_STEPS[0], 1), "0xFF must select the first timed step"
     print("  [PASS] 8. 3-feature coexistence: ExtShutter + Min. SS boot sync + Interval SPINAL interplay + int8 delta")
 
     # 9. Real-Hardware Bug 2 Regression: Live View fast_disp Slot 1 + Event 0x18000001 + 300/10 & async BIONZ race!
@@ -728,23 +729,23 @@ def run_all_tests() -> None:
     h.now_ms += 200
     assert h.query_fast_disp(1, 300, 10, valid=1) == (300, 10)
     assert h.read_state_struct()["ext_ss_idx"] == 1, "Async 30\" poll wrongly wiped ext_ss_idx!"
-    # Fast double-spin during async grace (30" -> 45" -> 60") before BIONZ replies!
+    # Fast double-spin before BIONZ replies selects the second timed step.
     h._call("ext_ss_shift_trampoline", CAM_ADDR, -1)
     assert h.read_state_struct()["ext_ss_idx"] == 2
     assert len(h.shift_passthroughs) == 1, "Second spin during async grace must NOT duplicate BIONZ shift"
-    # BIONZ finally delivers BULB (0xFFFF)! Both fast_disp Slot 1 & info35 MUST show 60/1 and clear entering!
+    # Both display paths must show the second timed step after handoff.
     h.set_hw_shutter(SS_BULB_NUM, 1)
-    assert h.query_fast_disp(1, SS_BULB_NUM, 1, valid=1) == (60, 1)
-    assert h.query_displayed_shutter() == (60, 1)
+    assert h.query_fast_disp(1, SS_BULB_NUM, 1, valid=1) == (TIMED_STEPS[1], 1)
+    assert h.query_displayed_shutter() == (TIMED_STEPS[1], 1)
     assert h.read_state_struct()["ext_ss_entering"] == 0
     # Non-slot-1 (e.g. slot 0) and invalid slot 1 (valid=0) must stay untouched!
     assert h.query_fast_disp(0, SS_BULB_NUM, 1, valid=1) == (SS_BULB_NUM, 1)
     assert h.query_fast_disp(1, SS_BULB_NUM, 1, valid=0) == (SS_BULB_NUM, 1)
-    # Spin to 80" -> verify Event 0x18000001 posted to UI dispatcher!
+    # Spin to the third timed step and verify the redraw event.
     h.ui_events.clear()
     h.async_bionz_delay = False
-    assert h.dial_shutter(-1) == (80, 1)
-    assert h.query_fast_disp(1, SS_BULB_NUM, 1, valid=1) == (80, 1)
+    assert h.dial_shutter(-1) == (TIMED_STEPS[2], 1)
+    assert h.query_fast_disp(1, SS_BULB_NUM, 1, valid=1) == (TIMED_STEPS[2], 1)
     assert h.ui_events == [(UI_DISP_ADDR, EV_FAST_DISP_SHUTTER, 4, 0)], f"Missing 0x18000001 redraw: {h.ui_events}"
     # S-mode safety: if BIONZ never enters BULB (stays 30/1) past 1500ms grace, ext_ss_idx clears cleanly!
     h.reset_world()
