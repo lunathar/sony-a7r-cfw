@@ -170,11 +170,17 @@ def _build_nodes(
 
     Returns (folder_va, min_ss_va, ext_shutter_va, dm_opt_va, dm_arr_va, fn_root_va, fn_opt_cf1_va, fn_opt_cf2_va, cf_arr_vas).
     """
+    # Field values are read-only. Each node and its properties wrapper remain
+    # separate even when minutes and seconds have identical numeric options.
+    property_lists: dict[tuple[int, ...], int] = {}
     def make_node(triples: list[tuple[int, int, int]], children: list[int]) -> int:
         for a, b in zip(triples, triples[1:]):
             assert a[0] < b[0], f"Unsorted property keys: {triples}"
         flat = [x for t in triples for x in t] + [0x7FFFFFFF, 0, 0]  # sentinel guard
-        lst_va = arena.alloc(flat)
+        key = tuple(flat)
+        if key not in property_lists:
+            property_lists[key] = arena.alloc(flat)
+        lst_va = property_lists[key]
         if children:
             kids_va = arena.alloc(children, tuple(range(len(children))))
         else:
@@ -185,7 +191,7 @@ def _build_nodes(
     res = lambda k: RES_STR | ids[k]
 
     # 1. Tab 2 Page 3 settings folder (Interval Shoot Func.)
-    setting_nodes: list[int] = []
+    setting_nodes: dict[str,int] = {}
     for s in SETTINGS:
         opt_nodes: list[int] = []
         for idx, (opt_key, _) in enumerate(s.options):
@@ -205,9 +211,13 @@ def _build_nodes(
             (0x0B, 1, 0),
             (0x0D, 1, s.pid),
         ]
-        setting_nodes.append(make_node(setting_triples, opt_nodes))
+        setting_nodes[s.key]=make_node(setting_triples, opt_nodes)
 
-    page_node = make_node([(0x0A, 1, 2)], setting_nodes)
+    # Keep each complete time and its units together on a native folder page.
+    groups=(("enable","delay_hours","delay_minutes","delay_seconds","shots"),
+            ("interval_mode","interval_minutes","interval_seconds","af_mode","disp_sleep"))
+    assert sorted(k for group in groups for k in group)==sorted(setting_nodes)
+    pages=[make_node([(0x0A,1,2)],[setting_nodes[k] for k in group]) for group in groups]
     folder_node = make_node(
         [
             (0x00, 0, res(FOLDER_TITLE_KEY)),
@@ -215,7 +225,7 @@ def _build_nodes(
             (0x0A, 1, 0),
             (0x0B, 1, 3),
         ],
-        [page_node],
+        pages,
     )
 
     # 1b. Tab 2 Page 3 Item 6 + Fn Menu Slot 29 shared node: ISO AUTO Min. SS (24 options, PID 0xEB)

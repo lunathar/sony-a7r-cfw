@@ -14,9 +14,9 @@
  *   3. Native Extended Shutter Speed & Timed BULB (v3.32 Live View fast_disp + race fix):
  *      - Persisted in `Backup.bin 0x01070147` (`PID 0xEC`, Off/On toggle on Tab 2 P5 Item 5).
  *      - Off: 100% stock `30" <-> BULB`.
- *      - On: M-mode dial extends `30" <-> 45" <-> 60" <-> 80" <-> 100" <-> 120" <-> BULB`
+ *      - On: M-mode dial steps through EXT_SS_SEC between 30" and manual BULB
  *        across BOTH `fast_disp_get` Slot 1 (Live View LCD/EVF + `Event 0x18000001`) AND
- *        `ModelCamera::getModelInfo(0x35)` (Quick Navi); single click on `45"..120"` runs
+ *        `ModelCamera::getModelInfo(0x35)` (Quick Navi); single click on a timed step runs
  *        hands-free timed Bulb exposure; `BULB` stays 100% normal manual press-and-hold!
  *
  * Compiled with:
@@ -113,6 +113,18 @@ static inline const void *pic_ptr(const char *sym) {
 #define BK_ENABLE      0x010700F6u
 #define BK_DELAY       0x010700F7u
 #define BK_INTERVAL    0x0107003Cu
+#define BK_MINUTES     0x01070149u
+#define BK_SECONDS     0x01070493u
+#define BK_TIMING      0x01070960u
+#define PID_MINUTES    0xE6u
+#define PID_SECONDS    0xEDu
+#define PID_TIMING     0xEEu
+#define BK_DELAY_MIN   0x0107032Eu
+#define BK_DELAY_SEC   0x0107032Fu
+#define PID_DELAY_MIN  0xE5u
+#define PID_DELAY_SEC  0xEFu
+#define PID_DELAY_HOUR 0xF0u
+#define BK_DELAY_HOUR  0x01070497u
 #define BK_SHOTS       0x0107003Fu
 #define BK_AF_MODE     0x0107007Eu
 #define BK_DISP_SLEEP  0x01070121u  /* attr=0x50, resetData=0, 0 refs in fw320 (migrated off 0x010700C2) */
@@ -137,10 +149,6 @@ static inline const void *pic_ptr(const char *sym) {
 #define CAM_OFF_SS_NUM         0x200u
 #define CAM_OFF_SS_DEN         0x204u
 #define SS_BULB_NUM            0xFFFFu
-/* Extended Shutter Speed virtual indices (when hardware is BULB 0xFFFF):
- * 1=45s, 2=60s, 3=80s, 4=100s, 5=120s, 6=Manual BULB */
-#define EXT_SS_MAX_TIMED       5u
-#define EXT_SS_MANUAL_BULB     6u
 
 /* ViewSettingMenu direct-jump constants (byte-verified on ILCE-7R v3.20) */
 #define VSM_BOOT_INTV          0x77u
@@ -264,17 +272,18 @@ struct interval_state {
     u64 last_blink_ms;        /* +0x90: timestamp of last Drive Mode icon blink toggle */
     u64 last_apo_ms;          /* +0x98: timestamp of last Auto Power Off timer reload */
     u64 peek_until_ms;        /* +0xA0: timestamp when S1 peek expires and display re-sleeps */
-    u32 bulb_duration_s;      /* +0xA8: active timed exposure duration (45..120s) */
+    u32 bulb_duration_s;      /* +0xA8: active timed exposure in seconds */
     u32 swallow_next_capstop; /* +0xAC: 1 = swallow trailing S2 release after user cancel */
     u64 bulb_start_ms;        /* +0xB0 */
     u64 bulb_end_ms;          /* +0xB8 */
     u32 bulb_last_osd_sec;    /* +0xC0 */
-    u32 ext_ss_idx;           /* +0xC4: 0=normal, 1..5=45/60/80/100/120s, 6=Manual BULB */
+    u32 ext_ss_idx;           /* +0xC4: 0=normal, then timed steps, then manual BULB */
     void *model_cam;          /* +0xC8: live ModelCamera* captured by info35/shift hooks */
     u32 min_ss_synced;        /* +0xCC: 1 = Auto ISO Min. SS synced to BIONZ via @M00B 0x7E */
     u32 min_ss_last_liro;     /* +0xD0: last encoded 32-bit payload pushed to BIONZ LIRO 0x40CE */
     u32 ext_ss_entering;      /* +0xD4: 1 = awaiting BIONZ 30" -> BULB (0xFFFF) async handoff */
-    u64 ext_ss_enter_ms;      /* +0xD8: timestamp when 30" -> 45" transition began */
+    u64 ext_ss_enter_ms;      /* +0xD8: timestamp on leaving 30" for the first timed step */
+    u32 wait_after_close;
 };                            /* total = 0xE0 (224 bytes <= 256-byte STATE_SIZE) */
 
 _Static_assert(sizeof(struct interval_state) <= 0x100u, "interval_state exceeds STATE_SIZE");
@@ -283,7 +292,13 @@ _Static_assert(sizeof(struct interval_state) <= 0x100u, "interval_state exceeds 
 static const u32 DELAY_SEC[6]     = {0, 2, 5, 10, 30, 60};
 static const u32 INTERVAL_SEC[10] = {1, 2, 3, 5, 10, 15, 20, 30, 45, 60};
 static const u32 SHOTS_CNT[9]     = {30, 60, 100, 120, 240, 300, 500, 999, 0};
-static const u32 EXT_SS_SEC[6]    = {0, 45, 60, 80, 100, 120};
+/* Index zero is reserved for the factory shutter range. */
+static const u32 EXT_SS_SEC[] = {
+    0, 40, 45, 50, 60, 75, 80, 90, 100, 120,
+    150, 160, 180, 200, 240, 300, 320, 360, 400, 480
+};
+#define EXT_SS_MANUAL_BULB     ((u32)(sizeof(EXT_SS_SEC) / sizeof(EXT_SS_SEC[0])))
+#define EXT_SS_MAX_TIMED       (EXT_SS_MANUAL_BULB - 1u)
 
 /* Verified ACT_DriveMode icon table @ 0x0105f824 (stride 0xbc) for appearance modes 0..4:
  * Option A: 100% untouched stock Sony icons — 0x0205D3E9 (70x60 stopwatch+frames) on LCD/QuickNavi,
@@ -346,6 +361,42 @@ static void bk_write_u8(u32 id, u8 val) {
     CALL(bk_write_t, P_BK_WRITE)(id, &word);
 }
 
+/* New fields store 1..60 for 0..59. Independently unedited fields inherit the
+ * previous display value. This also preserves upgrades interrupted between edits. */
+static u32 time_component(u32 minutes, u32 slot, u32 legacy) {
+    u32 stored = bk_read_u8(slot);
+    if (stored != 0u && stored <= 60u)
+        return stored - 1u;
+    return minutes ? legacy / 60u : legacy % 60u;
+}
+
+static u32 interval_field(u32 pid) {
+    if (pid == PID_DELAY_HOUR) {
+        u32 hour = bk_read_u8(BK_DELAY_HOUR);
+        return hour < 24u ? hour : 0u;
+    }
+    if (pid == PID_DELAY_MIN || pid == PID_DELAY_SEC) {
+        u32 index = bk_read_u8(BK_DELAY);
+        return time_component(pid == PID_DELAY_MIN, pid == PID_DELAY_MIN ? BK_DELAY_MIN : BK_DELAY_SEC,
+                              index < 6u ? DELAY_SEC[index] : 0u);
+    }
+    u32 index = bk_read_u8(BK_INTERVAL);
+    u32 legacy = index < 10u ? INTERVAL_SEC[index] : 1u;
+    return time_component(pid == PID_MINUTES, pid == PID_MINUTES ? BK_MINUTES : BK_SECONDS, legacy);
+}
+
+static u32 time_setting_slot(u32 pid) {
+    switch (pid) {
+    case PID_DELAY_MIN: return BK_DELAY_MIN;
+    case PID_DELAY_SEC: return BK_DELAY_SEC;
+    case PID_MINUTES:   return BK_MINUTES;
+    case PID_SECONDS:   return BK_SECONDS;
+    case PID_TIMING:    return BK_TIMING;
+    case PID_DELAY_HOUR:return BK_DELAY_HOUR;
+    default:            return 0;
+    }
+}
+
 static u32 need_sw_shutter(void) {
     return (bk_read_u8(BK_ENABLE) == 1u || bk_read_u8(BK_EXT_SHUTTER) == 1u) ? 1u : 0u;
 }
@@ -385,8 +436,8 @@ static void notify_shutter_ui(void *model_cam) {
     post_osd_shutter_refresh();
 }
 
-/* Returns configured timed duration (45..120s) if Extended Shutter is ON, hardware is in
- * BULB (0xFFFF), and dial is positioned on virtual step 1..5; otherwise returns 0. */
+/* Returns the selected duration if Extended Shutter is ON, hardware is in BULB
+ * (0xFFFF), and the dial is on a timed step; otherwise returns 0. */
 static u32 active_ext_shutter_sec(const struct interval_state *st) {
     if (bk_read_u8(BK_EXT_SHUTTER) != 1u) {
         return 0u;
@@ -407,8 +458,8 @@ static u32 active_ext_shutter_sec(const struct interval_state *st) {
 
 /* Hooked on `ModelCamera::pvt_ActionShiftShutterSpeed` @ 0x00551474(model_cam, delta).
  * Sony's function sign-extends delta via `sxtb`, so we do the same here for ABI safety.
- * delta < 0: spin slower (30" -> 45" -> 60" -> 80" -> 100" -> 120" -> BULB)
- * delta > 0: spin faster (BULB -> 120" -> 100" -> 80" -> 60" -> 45" -> 30")
+ * delta < 0: spin slower from 30" through the timed steps to manual BULB.
+ * delta > 0: traverse the same sequence in reverse.
  * Returns 1 to swallow hardware shift (keeping BIONZ in BULB), 0 to pass through. */
 i32 ext_ss_on_shift(void *model_cam, i32 delta) {
     struct interval_state *st = get_state();
@@ -424,7 +475,7 @@ i32 ext_ss_on_shift(void *model_cam, i32 delta) {
     u32 hw_num = *(const volatile u32 *)((const u8 *)model_cam + CAM_OFF_SS_NUM);
     u32 hw_den = *(const volatile u32 *)((const u8 *)model_cam + CAM_OFF_SS_DEN);
 
-    /* Stepping slower from 30" (30/1 or 300/10) -> enter virtual 45" (idx=1) and let BIONZ enter BULB!
+    /* Stepping slower from 30" (30/1 or 300/10) selects the first timed step and lets BIONZ enter BULB.
      * Hold ext_ss_idx across the brief async BIONZ handoff via ext_ss_entering (1500ms grace). */
     if (is_hw_30s(hw_num, hw_den)) {
         if (d < 0) {
@@ -447,7 +498,7 @@ i32 ext_ss_on_shift(void *model_cam, i32 delta) {
         return 0;
     }
 
-    /* Currently in hardware BULB (0xFFFF): step through 45"/60"/80"/100"/120"/BULB! */
+    /* In hardware BULB (0xFFFF), traverse the timed steps and manual BULB. */
     if (hw_num == SS_BULB_NUM) {
         st->ext_ss_entering = 0u;
         u32 cur = st->ext_ss_idx;
@@ -467,7 +518,7 @@ i32 ext_ss_on_shift(void *model_cam, i32 delta) {
                 notify_shutter_ui(model_cam);
                 return 1;
             }
-            /* On 45" (cur == 1) and spinning faster -> exit virtual steps, BIONZ steps BULB -> 30"! */
+            /* Spinning faster from the first timed step lets BIONZ return to 30". */
             st->ext_ss_idx = 0u;
             return 0;
         }
@@ -701,6 +752,13 @@ i32 interval_on_capstop(void *model) {
 }
 
 i32 pdm_setValue_hook(void *mgr, u32 pid, u32 val) {
+    u32 slot = time_setting_slot(pid);
+    if (slot) {
+        if (val > (pid == PID_TIMING ? 1u : pid == PID_DELAY_HOUR ? 23u : 59u))
+            return 0;
+        u32 stored = (pid == PID_TIMING || pid == PID_DELAY_HOUR) ? val : val + 1u;
+        return CALL(bk_write_t, P_BK_WRITE)(slot, &stored) >= 0;
+    }
     struct interval_state *st = get_state();
     if (pid == PID_DRIVEMODE) {
         if (val == DM_VAL_INTERVAL) {
@@ -764,6 +822,10 @@ i32 pdm_setValue_hook(void *mgr, u32 pid, u32 val) {
 }
 
 i32 pdm_getValue_hook(void *mgr, u32 pid, u32 *out) {
+    if (out && time_setting_slot(pid)) {
+        *out = pid == PID_TIMING ? bk_read_u8(BK_TIMING) == 1u : interval_field(pid);
+        return 1;
+    }
     if (pid == PID_FN_INTV) {
         if (out) {
             *out = 0u;
@@ -1159,8 +1221,11 @@ static void after_shot_fired(struct interval_state *st) {
     }
 
     st->next_shot_ms = st->anchor_ms + (u64)st->seq_idx * (u64)st->interval_s * 1000ULL;
+    if (st->wait_after_close && st->bulb_active)
+        st->next_shot_ms = now_ms() + (u64)st->interval_s * 1000ULL;
 
-    if (st->shots_taken == 1u && (st->af_mode != AF_MODE_EACH || st->disp_sleep != 0u)) {
+    if ((st->wait_after_close && !st->bulb_active) ||
+        (st->shots_taken == 1u && (st->af_mode != AF_MODE_EACH || st->disp_sleep != 0u))) {
         /* Wait until Shot #1 finishes writing/clearing sc==0, then apply AF/MF(+AEL) lock & ALL OFF! */
         st->phase = PHASE_FIRST_SLEEP;
         st->busy_ticks = 0u;
@@ -1287,10 +1352,15 @@ void interval_timer_cb(void *rec, struct timespec32 *fired_ts, void *arg) {
             interval_stop(st, 0u);
             return;
         }
+        /* Native automatic speeds can continue exposing after S2 button-up.
+         * Anchor their gap to the first confirmed completed capture. Timed
+         * BULB already has its explicit close timestamp, even during LENR. */
+        if (st->wait_after_close && !st->bulb_active)
+            st->next_shot_ms = cur_t + (u64)st->interval_s * 1000ULL;
         if (st->af_mode != AF_MODE_EACH && !st->lock_applied) {
             engage_first_shot_lock(st);
         }
-        if (st->disp_sleep && !st->disp_is_off) {
+        if (st->disp_sleep && !st->disp_is_off && !st->peek_active) {
             set_display_sleep(st, 1u);
         }
         schedule_wait_slot(st);
@@ -1467,7 +1537,7 @@ i32 interval_on_capstart(void *model_still_rec) {
     u32 intv_on = (bk_read_u8(BK_ENABLE) == 1u) ? 1u : 0u;
     u32 ext_sec = active_ext_shutter_sec(st);
 
-    /* Neither Interval Shoot nor an Extended Shutter step (45"..120") -> 0ms transparent pass-through!
+    /* Neither Interval Shoot nor a timed shutter step -> 0ms transparent pass-through!
      * (Includes all normal <=30" speeds AND Manual BULB!) */
     if (!intv_on && ext_sec == 0u) {
         return 0;
@@ -1508,7 +1578,7 @@ i32 interval_on_capstart(void *model_still_rec) {
     i32 ret_val = 0;
 
     if (!intv_on) {
-        /* Standalone Extended Shutter (45"/60"/80"/100"/120"): 0ms pass-through open, timed close! */
+        /* Standalone Extended Shutter: 0ms pass-through open, timed close! */
         st->bulb_mode_only    = 1u;
         st->start_delay_s     = 0u;
         st->interval_s        = 1u;
@@ -1532,16 +1602,16 @@ i32 interval_on_capstart(void *model_still_rec) {
         }
         ret_val = 0;
     } else {
-        /* Interval Shooting (optionally using 45"..120" Extended Shutter on each shot!) */
-        u32 d_idx = bk_read_u8(BK_DELAY);
-        u32 i_idx = bk_read_u8(BK_INTERVAL);
+        /* Interval Shooting uses the selected timed step on each shot when active. */
         u32 s_idx = bk_read_u8(BK_SHOTS);
         u32 af    = bk_read_u8(BK_AF_MODE);
         u32 dslp  = bk_read_u8(BK_DISP_SLEEP);
 
         st->bulb_mode_only = 0u;
-        st->start_delay_s  = (d_idx < 6u)  ? DELAY_SEC[d_idx]    : 0u;
-        st->interval_s     = (i_idx < 10u) ? INTERVAL_SEC[i_idx] : 1u;
+        st->start_delay_s  = 3600u * interval_field(PID_DELAY_HOUR) +
+                             60u * interval_field(PID_DELAY_MIN) + interval_field(PID_DELAY_SEC);
+        st->interval_s     = 60u * interval_field(PID_MINUTES) + interval_field(PID_SECONDS);
+        st->wait_after_close = bk_read_u8(BK_TIMING) == 1u;
         st->max_shots      = (s_idx < 9u)  ? SHOTS_CNT[s_idx]    : 30u;
         st->af_mode        = (af <= 2u)    ? af                  : AF_MODE_LOCK_AFAE;
         st->disp_sleep     = (dslp == 1u)  ? 1u                  : 0u;

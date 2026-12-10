@@ -1,7 +1,7 @@
 """Sony ILCE-7R (A7R1) v3.20 Unified CFW Spec (Release v3.33):
 - Native Interval Shooting (Drive Mode + Tab 2 P3 Item 5 + Fn Menu Slot 35)
 - Auto ISO Min. Shutter Speed (BIONZ 60fps AE + Tab 2 P3 Item 6 + Fn Menu Slot 29)
-- Native Extended Shutter Speed & Timed BULB (30"->45"/60"/80"/100"/120"->BULB + Tab 2 P5 Item 5)
+- Native Extended Shutter Speed & Timed BULB (timed steps between 30" and BULB, Tab 2 P5 Item 5)
 - Playback Zoom Control Wheel (ViewZoomPb CCW=Zoom Out, CW=Zoom In)
 
 Single source of truth shared by:
@@ -31,7 +31,7 @@ class SettingSpec:
 
 # Expanded ProcessIds in libObj.so (stock N_ORIG = 0xE4: PIDs 0x00..0xE3)
 N_ORIG_PIDS = 0xE4
-PID_MAX = 0xEF  # Fits directly in 2-byte Thumb `cmp rN, #0xef`!
+PID_MAX = 0xF0  # Includes the start-delay hours picker.
 
 # Drive Mode ProcessId & values (verified in libObj.so WrapperDriveMode / CustomDriveMode)
 PID_DRIVEMODE = 0x07
@@ -61,38 +61,44 @@ SETTINGS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
-        key="delay",
-        pid=0xE5,
-        backup_id=0x010700F7,
-        title_key="s_delay",
-        help_key="h_delay",
-        options=(
-            ("opt_0s", 0),
-            ("opt_2s", 2),
-            ("opt_5s", 5),
-            ("opt_10s", 10),
-            ("opt_30s", 30),
-            ("opt_60s", 60),
-        ),
+        key="delay_hours", pid=0xF0, backup_id=0x01070497,
+        title_key="s_delay_hours", help_key="h_delay",
+        options=tuple((f"time_{n:02}", n) for n in range(24)),
     ),
     SettingSpec(
-        key="interval",
+        key="delay_minutes",
+        pid=0xE5,
+        backup_id=0x0107032E,
+        title_key="s_delay_minutes",
+        help_key="h_delay",
+        options=tuple((f"time_{n:02}", n) for n in range(60)),
+        backup_bytes=tuple(range(1,61)),
+    ),
+    SettingSpec(
+        key="delay_seconds", pid=0xEF, backup_id=0x0107032F,
+        title_key="s_delay_seconds", help_key="h_delay",
+        options=tuple((f"time_{n:02}", n) for n in range(60)),
+        backup_bytes=tuple(range(1,61)),
+    ),
+    SettingSpec(
+        key="interval_minutes",
         pid=0xE6,
-        backup_id=0x0107003C,
-        title_key="s_interval",
-        help_key="h_interval",
-        options=(
-            ("opt_1s", 1),
-            ("opt_2s", 2),
-            ("opt_3s", 3),
-            ("opt_5s", 5),
-            ("opt_10s", 10),
-            ("opt_15s", 15),
-            ("opt_20s", 20),
-            ("opt_30s", 30),
-            ("opt_45s", 45),
-            ("opt_60s", 60),
-        ),
+        backup_id=0x01070149,
+        title_key="s_minutes",
+        help_key="h_time",
+        options=tuple((f"time_{n:02}", n) for n in range(60)),
+        backup_bytes=tuple(range(1,61)),
+    ),
+    SettingSpec(
+        key="interval_seconds", pid=0xED, backup_id=0x01070493,
+        title_key="s_seconds", help_key="h_time",
+        options=tuple((f"time_{n:02}", n) for n in range(60)),
+        backup_bytes=tuple(range(1,61)),
+    ),
+    SettingSpec(
+        key="interval_mode", pid=0xEE, backup_id=0x01070960,
+        title_key="s_interval_mode", help_key="h_interval_mode",
+        options=(("opt_start_grid",0),("opt_end_gap",1)),
     ),
     SettingSpec(
         key="shots",
@@ -176,8 +182,8 @@ MIN_SS_SPEC = SettingSpec(
 
 # Standalone Tab 2 Page 5 Item 5 toggle: Extended Shutter Speed & BULB (PID 0xEC, Backup ID 0x01070147)
 # Off (0): 100% stock shutter dial (`30" -> BULB`).
-# On  (1): Extends shutter dial to `30" -> 45" -> 60" -> 80" -> 100" -> 120" -> BULB`
-#          (45"..120" = single-click hands-free timed Bulb; BULB = normal manual hold Bulb).
+# On  (1): Extends shutter dial from 30" through the timed steps to manual BULB.
+#          Timed steps close automatically. Manual BULB follows the shutter button.
 EXT_SHUTTER_SPEC = SettingSpec(
     key="ext_shutter",
     pid=PID_EXT_SHUTTER,
@@ -407,12 +413,34 @@ STRINGS: dict[str, dict[str, str]] = {
         "ja": "拡張シャッター速度",
     },
     "h_ext_shutter": {
-        "en": "Adds 45s/60s/80s/100s/120s timed steps between 30s and BULB.",
-        "zh_cn": "开启后在30秒与BULB间新增45/60/80/100/120秒定时快门挡位。",
-        "zh_tw": "開啟後在30秒與BULB間新增45/60/80/100/120秒定時快門檔位。",
-        "ja": "30秒とBULBの間に45/60/80/100/120秒を追加します。",
+        "en": "Adds 19 timed steps from 40s to 8min before manual BULB.",
+        "zh_cn": "开启后，手动B门前增加40秒至8分钟的19档定时快门。",
+        "zh_tw": "開啟後，手動B門前增加40秒至8分鐘的19檔定時快門。",
+        "ja": "手動BULBの前に40秒から8分までの19段を追加します。",
     },
 }
+
+
+def localized(en, cn, tw, ja):
+    return dict(en=en, zh_cn=cn, zh_tw=tw, ja=ja)
+
+
+STRINGS.update({
+    "s_delay_hours": localized("Start delay (hours)", "首张倒计时（时）", "首張倒數（時）", "開始待ち（時）"),
+    "s_delay_minutes": localized("Start delay (minutes)", "首张倒计时（分）", "首張倒數（分）", "開始待ち（分）"),
+    "s_delay_seconds": localized("Start delay (seconds)", "首张倒计时（秒）", "首張倒數（秒）", "開始待ち（秒）"),
+    "s_minutes": localized("Interval (minutes)", "间隔（分）", "間隔（分）", "間隔（分）"),
+    "s_seconds": localized("Interval (seconds)", "间隔（秒）", "間隔（秒）", "間隔（秒）"),
+    "h_time": localized("Turn the dial to set minutes and seconds. 00:00 shoots when ready.",
+                        "转动拨轮设置分和秒。00:00 表示就绪即拍。", "轉動轉盤設定分和秒。00:00 表示就緒即拍。",
+                        "ダイヤルで分と秒を設定。00:00 は準備でき次第撮影。"),
+    "s_interval_mode": localized("Interval timing", "间隔计时方式", "間隔計時方式", "間隔の基準"),
+    "h_interval_mode": localized("Choose when to start counting the interval.", "选择从开拍还是收门开始计时。",
+                                 "選擇從開拍或快門關閉開始計時。", "間隔を数え始めるタイミングを選択。"),
+    "opt_start_grid": localized("Start to start", "开拍到开拍", "開拍到開拍", "開始から開始"),
+    "opt_end_gap": localized("Wait after exposure", "收门后等待", "快門關閉後等待", "露光後に待機"),
+})
+STRINGS.update({f"time_{n:02}": {"en": f"{n:02}"} for n in range(60)})
 
 
 def all_string_keys() -> list[str]:
