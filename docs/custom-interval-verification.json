@@ -1,0 +1,172 @@
+{
+  "upstream_tag": "v3.36",
+  "upstream_commit": "b9accacaa93f2b7db6e6323d258ae663ffbc5b76",
+  "hardware": {
+    "model": "ILCE-7R",
+    "updates_verified": 1,
+    "from": "3.42",
+    "readback": "3.44",
+    "verified_scope": "update completion and firmware version readback",
+    "on_device_feature_tests_reported": false
+  },
+  "offline": {
+    "shooting_library_sha256": "7ac3d257420db4bfc6fefb9f1ac77874afc24c86d4b495e5fbe8000645abd42f",
+    "installation_package_sha256": "0b6260852baf8f0917314de5df5bcc6b278241ec11c52a6b1d27d95b1e8afa66",
+    "rollback_package_sha256": "1e19d4a6b55bed5025677bcf042120df834aac0b642d8d6f3bd77f1fb1a9902b",
+    "rollback_payload_matches_3_42": true,
+    "member_crcs_checked": 50,
+    "native_menu_selection_events": 564,
+    "settings_write_read_events": 532,
+    "persistence_test_used_backup_file_copy": true,
+    "maximum_first_delay_seconds": 86399,
+    "nineteen_shutter_positions": true,
+    "timing_cases": [
+      {
+        "case": "grid",
+        "first_delay_s": 3930,
+        "interval_s": 305,
+        "processing_ms": 400,
+        "direct_capture_command_ms": [
+          3930000,
+          4235000,
+          4540000
+        ],
+        "open_ms": [
+          3930300,
+          4235300,
+          4540300
+        ],
+        "close_ms": [
+          4230300,
+          4535300,
+          4840300
+        ],
+        "gaps_ms": [
+          5000,
+          5000
+        ]
+      },
+      {
+        "case": "close",
+        "first_delay_s": 330,
+        "interval_s": 5,
+        "processing_ms": 400,
+        "direct_capture_command_ms": [
+          330000,
+          635300,
+          940600
+        ],
+        "open_ms": [
+          330300,
+          635600,
+          940900
+        ],
+        "close_ms": [
+          630300,
+          935600,
+          1240900
+        ],
+        "gaps_ms": [
+          5300,
+          5300
+        ]
+      },
+      {
+        "case": "close busy",
+        "first_delay_s": 0,
+        "interval_s": 5,
+        "processing_ms": 12000,
+        "direct_capture_command_ms": [
+          312001,
+          624301
+        ],
+        "open_ms": [
+          0,
+          312301,
+          624601
+        ],
+        "close_ms": [
+          300000,
+          612301,
+          924601
+        ],
+        "gaps_ms": [
+          12301,
+          12300
+        ]
+      },
+      {
+        "case": "close zero",
+        "first_delay_s": 0,
+        "interval_s": 0,
+        "processing_ms": 400,
+        "direct_capture_command_ms": [
+          300401,
+          601102
+        ],
+        "open_ms": [
+          0,
+          300701,
+          601402
+        ],
+        "close_ms": [
+          300000,
+          600701,
+          901402
+        ],
+        "gaps_ms": [
+          701,
+          701
+        ]
+      },
+      {
+        "case": "grid shorter than exposure",
+        "first_delay_s": 0,
+        "interval_s": 5,
+        "processing_ms": 400,
+        "direct_capture_command_ms": [
+          300401,
+          601102
+        ],
+        "open_ms": [
+          0,
+          300701,
+          601402
+        ],
+        "close_ms": [
+          300000,
+          600701,
+          901402
+        ],
+        "gaps_ms": [
+          701,
+          701
+        ]
+      },
+      {
+        "case": "close longest",
+        "first_delay_s": 0,
+        "interval_s": 3599,
+        "processing_ms": 400,
+        "direct_capture_command_ms": [
+          3899000,
+          7798300
+        ],
+        "open_ms": [
+          0,
+          3899300,
+          7798600
+        ],
+        "close_ms": [
+          300000,
+          4199300,
+          8098600
+        ],
+        "gaps_ms": [
+          3599300,
+          3599300
+        ]
+      }
+    ]
+  }
+}
